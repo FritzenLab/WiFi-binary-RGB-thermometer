@@ -14,6 +14,17 @@ Adafruit_NeoPixel pixels(qtdeLeds, D_in);
 
 #include <esp_system.h> // Required for esp_random()
 
+#include <WebServer.h>
+#include <Preferences.h>
+
+WebServer server(80);
+Preferences preferences;
+
+String newSSID = "";
+String newPassword = "";
+
+const char* AP_NAME = "BinaryThermometer";
+
 // 20 predefined RGB colors
 const uint8_t colorPalette[20][3] = {
   {255,   0,   0},   // Red
@@ -49,27 +60,36 @@ uint32_t red, green, blue= 0;
 bool firstPass= true;
 int displayTemp = 0;
 unsigned long updateColor = 0;
-const char* ssid     = " ";
-const char* password = " ";
-String apiKey        = " ";
-String city          = " ";
+const char* ssid     = "";
+const char* password = "";
+String apiKey        = "";
+String city          = "";
 String countryCode   = "BR"; 
 
 void setup() {
   Serial.begin(115200);
   analogReadResolution(12);
   
-  WiFi.begin(ssid, password);
-  Serial.print("Connecting to WiFi");
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
+  loadWiFiCredentials();
+  if (newSSID.length() > 0) {
+    WiFi.begin(newSSID.c_str(),
+               newPassword.c_str());
+    int timeout = 0;
+    while (WiFi.status() != WL_CONNECTED &&
+           timeout < 20) {
+      delay(500);
+      Serial.print(".");
+      timeout++;
+    }
   }
-  Serial.println("\nConnected!");
-
-  pinMode(D_in, OUTPUT);      //Configura o pino 6 como saída
-  pixels.begin();             //Inicia o objeto "pixels"
-  updateTimer= millis();
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("\nNo valid Wi-Fi");
+    startConfigPortal();
+  }
+  Serial.println("\nConnected");
+  pinMode(D_in, OUTPUT);
+  pixels.begin();
+  updateTimer = millis();
 }
 
 void loop() {  
@@ -121,7 +141,7 @@ void getTemperatureOffline() {
   float averageADC = sumSensor / 10.0;
   // ESP32 LM35 Calculation: (ADC_Value * Reference_Voltage / Max_ADC_Steps) / 10mv per degree
   float milliVolts = (averageADC * 3300.0) / 4095.0;
-  temp = round(milliVolts / 10.0);  
+  temp = round(milliVolts / 10.0) - 4;  
 }
 int readTemperature() {
   if (millis() - updateTimer >= 900000 || firstPass == true) {
@@ -231,30 +251,135 @@ uint32_t randomRange(uint32_t minVal, uint32_t maxVal) {
   return minVal + randomBounded(maxVal - minVal);
 }
 bool ensureWiFi() {
+  const int maxAttempts = 10;
+  if (WiFi.status() == WL_CONNECTED) {
+    return true;
+  }
+  Serial.println("WiFi disconnected");
+  WiFi.disconnect(true);
+  WiFi.begin(newSSID.c_str(), newPassword.c_str());
   int attempts = 0;
-  const int maxAttempts = 5;
-
-  if (WiFi.status() == WL_CONNECTED) {
-    return true;
-  }
-
-  Serial.println("\nWiFi disconnected. Attempting to reconnect...");
-  WiFi.disconnect(); // Clear existing failed states
-  WiFi.begin(ssid, password);
-
-  while (WiFi.status() != WL_CONNECTED && attempts < maxAttempts) {
-    delay(2000); // Wait 2 seconds per attempt
+  while (WiFi.status() != WL_CONNECTED &&
+         attempts < maxAttempts) {
+    delay(2000);
     attempts++;
-    Serial.print("Retry ");
-    Serial.print(attempts);
-    Serial.println("/5...");
+    Serial.print("Reconnect attempt ");
+    Serial.println(attempts);
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("Reconnected successfully!");
+    Serial.println("WiFi reconnected");
     return true;
-  } else {
-    Serial.println("WiFi reconnection failed.");
-    return false;
+  }
+
+  Serial.println("Failed after 10 attempts");
+  Serial.println("Opening setup portal");
+  startConfigPortal();
+  return false;
+}
+void loadWiFiCredentials() {
+  preferences.begin("wifi", true);
+
+  String storedSSID = preferences.getString("ssid", "");
+  String storedPASS = preferences.getString("pass", "");
+
+  preferences.end();
+
+  if (storedSSID.length() > 0) {
+    newSSID = storedSSID;
+    newPassword = storedPASS;
+  }
+}
+void saveWiFiCredentials(String ssid, String pass) {
+
+  preferences.begin("wifi", false);
+
+  preferences.putString("ssid", ssid);
+  preferences.putString("pass", pass);
+
+  preferences.end();
+}
+String buildNetworkList() {
+
+  String options = "";
+
+  int n = WiFi.scanNetworks();
+
+  for (int i = 0; i < n; i++) {
+
+    options += "<option value='";
+    options += WiFi.SSID(i);
+    options += "'>";
+    options += WiFi.SSID(i);
+    options += " (";
+    options += String(WiFi.RSSI(i));
+    options += " dBm)";
+    options += "</option>";
+  }
+
+  return options;
+}
+void handleRoot() {
+
+  String html;
+
+  html += "<!DOCTYPE html>";
+  html += "<html>";
+  html += "<head>";
+  html += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
+  html += "<title>WiFi Setup</title>";
+  html += "</head>";
+  html += "<body>";
+
+  html += "<h2>Binary Thermometer</h2>";
+
+  html += "<form action='/save' method='POST'>";
+
+  html += "<label>Network:</label><br>";
+  html += "<select name='ssid'>";
+  html += buildNetworkList();
+  html += "</select><br><br>";
+
+  html += "<label>Password:</label><br>";
+  html += "<input type='password' name='password'><br><br>";
+
+  html += "<input type='submit' value='Save'>";
+
+  html += "</form>";
+  html += "</body></html>";
+
+  server.send(200, "text/html", html);
+}
+void handleSave() {
+
+  String ssid = server.arg("ssid");
+  String pass = server.arg("password");
+
+  saveWiFiCredentials(ssid, pass);
+
+  String html =
+    "<html><body>"
+    "<h3>Credentials saved!</h3>"
+    "<p>Rebooting...</p>"
+    "</body></html>";
+
+  server.send(200, "text/html", html);
+  delay(2000);
+  ESP.restart();
+}
+void startConfigPortal() {
+
+  Serial.println("\nStarting configuration AP...");
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_NAME);
+  Serial.print("AP IP: ");
+  Serial.println(WiFi.softAPIP());
+  server.on("/", handleRoot);
+  server.on("/save", HTTP_POST, handleSave);
+  server.begin();
+  Serial.println("Portal running");
+  while (true) {
+    server.handleClient();
+    delay(10);
   }
 }
