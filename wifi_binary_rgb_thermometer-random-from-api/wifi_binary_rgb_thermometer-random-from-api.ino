@@ -65,6 +65,9 @@ const char* password = "";
 String apiKey = "";
 String city = "";
 String countryCode   = "BR"; 
+float latitude = ; // Do XX.XX (shorter than the full position)
+float longitude = ; // Do XX.XX (shorter than the full position)
+
 
 void setup() {
   Serial.begin(115200);
@@ -103,32 +106,63 @@ void loop() {
 }
 
 bool getTemperatureOnline() {
-  if (WiFi.status() != WL_CONNECTED) {
-    return false; // Don't try if WiFi is down
-  }
 
-  HTTPClient http;
-  String serverPath = "http://api.openweathermap.org/data/2.5/weather?q=" + city + "," + countryCode + "&APPID=" + apiKey + "&units=metric";
-  
-  http.begin(serverPath);
-  int httpResponseCode = http.GET();
-  
-  if (httpResponseCode == 200) {
-    String payload = http.getString();
-    DynamicJsonDocument doc(1024);
-    deserializeJson(doc, payload);
-    
-    temp = doc["main"]["temp"];
-    temp = round(temp);
-    //Serial.print("Online Temp Found: ");
-    http.end();
-    return true; 
-  } else {
-    Serial.print("HTTP Error: ");
-    Serial.println(httpResponseCode);
-    http.end();
+  if (WiFi.status() != WL_CONNECTED) {
     return false;
   }
+  HTTPClient http;
+  int httpResponseCode;
+  // ==========================
+  // Open-Meteo (fallback)
+  // ==========================
+  String meteoURL =
+  "https://api.open-meteo.com/v1/forecast?latitude=" +
+  String(latitude, 4) +
+  "&longitude=" +
+  String(longitude, 4) +
+  "&current=temperature";
+
+  http.begin(meteoURL);
+  httpResponseCode = http.GET();
+  if (httpResponseCode == HTTP_CODE_OK) {
+    String payload = http.getString();
+    DynamicJsonDocument doc(1024);
+    if (deserializeJson(doc, payload) == DeserializationError::Ok) {
+      temp = round(doc["current"]["temperature"].as<float>());
+      Serial.print("Temperature from Open-Meteo: ");
+      Serial.println(temp);
+      http.end();
+      return true;
+    }
+  }
+  http.end();
+  Serial.println("Open-Meteo failed.");
+  // ==========================
+  // OpenWeatherMap (primary)
+  // ==========================
+  String serverPath =
+      "http://api.openweathermap.org/data/2.5/weather?q=" +
+      city + "," + countryCode +
+      "&APPID=" + apiKey +
+      "&units=metric";
+
+  http.begin(serverPath);
+  httpResponseCode = http.GET();
+  if (httpResponseCode == HTTP_CODE_OK) {
+    String payload = http.getString();
+    DynamicJsonDocument doc(1024);
+    if (deserializeJson(doc, payload) == DeserializationError::Ok) {
+      temp = round(doc["main"]["temp"].as<float>());
+      Serial.print("Temperature from OpenWeatherMap: ");
+      Serial.println(temp);
+      http.end();
+      return true;
+    }
+  }
+
+  http.end();
+  Serial.println("OpenWeatherMap failed.");  
+  return false;
 }
 
 void getTemperatureOffline() {
