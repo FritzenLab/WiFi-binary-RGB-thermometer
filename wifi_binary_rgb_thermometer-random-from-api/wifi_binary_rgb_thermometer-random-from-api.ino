@@ -60,10 +60,10 @@ uint32_t red, green, blue= 0;
 bool firstPass= true;
 int displayTemp = 0;
 unsigned long updateColor = 0;
-const char* ssid     = "";
+const char* ssid = "";
 const char* password = "";
-String apiKey        = "";
-String city          = "";
+String apiKey = "";
+String city = "";
 String countryCode   = "BR"; 
 
 void setup() {
@@ -167,9 +167,11 @@ void convertToBinary(int value, int bitsConverted[]) {
     bitsConverted[led] = bitRead(value, bitIndex);
   }
   // Debug print (MSB → LSB)
+  String binaryString = "";
   for (int i = 0; i < qtdeLeds; i++) {
-    Serial.print(bitsConverted[i]);
+    binaryString += String(bitsConverted[i]);    
   }  
+  Serial.println(binaryString);
 }
 
 void turnLEDsON(int tempToConvert) {
@@ -191,27 +193,31 @@ void getRandomColor() {
 
     http.setConnectTimeout(3000);
     http.setTimeout(3000);
-
     http.begin("https://aisenseapi.com/services/v1/random_number/0/19");
-
     int httpResponseCode = http.GET();
-
     if (httpResponseCode == HTTP_CODE_OK) {
       String payload = http.getString();
-
       DynamicJsonDocument doc(128);
       DeserializationError error = deserializeJson(doc, payload);
-
       if (!error && doc["random_number"].is<int>()) {
         int apiNumber = doc["random_number"].as<int>();
-
         if (apiNumber >= 0 && apiNumber <= 19) {
           idx = apiNumber;
-
-          Serial.print("API color index: ");
+          Serial.print("API color index AisenseAPI: ");
           Serial.println(idx);
         }
       }
+    }else{
+      http.begin("https://www.random.org/integers/?num=1&min=0&max=19&col=1&base=10&format=plain&rnd=new");
+      httpResponseCode = http.GET();
+      if (httpResponseCode == HTTP_CODE_OK) {
+        String payload = http.getString();
+        idx = payload.toInt();
+        Serial.print("API color index RANDOM.ORG: ");
+        Serial.println(idx);
+      }
+        
+      
     }
 
     http.end();
